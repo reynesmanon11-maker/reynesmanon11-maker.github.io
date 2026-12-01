@@ -77,7 +77,13 @@
 
   /* ---- le choix des séries ---------------------------------------------- */
   function dessinerChoix() {
-    choix.innerHTML = window.EXERCICES.map((s, k) => `
+    choix.innerHTML = window.EXERCICES.map((s, k) => s.lien ? `
+      <a class="serie" href="${ech(s.lien)}">
+        <span class="meta">${ech(s.niveau)} · ${ech(s.matiere)}</span>
+        <h2>${ech(s.titre)}</h2>
+        <p>${ech(s.sous)}</p>
+        <span class="nb">${ech(s.nb || 'Ouvrir →')}</span>
+      </a>` : `
       <button class="serie" data-serie="${k}">
         <span class="meta">${ech(s.niveau)} · ${ech(s.matiere)}</span>
         <h2>${ech(s.titre)}</h2>

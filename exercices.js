@@ -27,9 +27,22 @@
    rencontrent vraiment : confondre chromosome et chromatide, croire qu'une
    cellule redevient diploïde après la méiose I, croire que des chromosomes
    homologues sont identiques.
+
+   Une entrée peut aussi mener à une page de révision complète, rangée dans
+   outils/ : elle porte alors `lien` (et `nb`, le texte du bas de la carte) à la
+   place de `questions`.
    ========================================================================== */
 
 window.EXERCICES = [
+  {
+    id: '3e-revision-brevet',
+    niveau: '3e',
+    matiere: 'SVT · brevet',
+    titre: 'Réviser le brevet de SVT',
+    sous: 'Les neuf chapitres du programme de 3e : l’essentiel à retenir, des cartes mémoire, des QCM, des jeux et des schémas à légender, avec trois sujets de référence du brevet.',
+    nb: 'Ouvrir la révision →',
+    lien: '/outils/revision_svt_3e.html',
+  },
   {
     id: 'tale-genetique-bases',
     niveau: 'Terminale',

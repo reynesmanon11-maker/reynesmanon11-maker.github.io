@@ -53,6 +53,7 @@ Seuls les textes d'un seul tenant, sans balise à l'intérieur, sont proposés.
 | `outils/labo_vegetal.html` | laboratoire virtuel de biologie végétale (d'après R. Pratt) |
 | `outils/labo_geologie.html` | laboratoire virtuel de géologie (TP classiques du lycée) |
 | `outils/` | autres outils interactifs autonomes |
+| `outils/revision_svt_3e.html` | révision du brevet de 3e, fichier de Manon déposé **tel quel** (3,4 Mo, images intégrées) ; carte en tête de « S'entraîner » (`lien` dans `exercices.js`). Pour une nouvelle version : remplacer le fichier entier, sans le retoucher |
 | `carnet/` | **Carnet de bord** : l'appli d'organisation de l'enseignante (voir plus bas) |
 | `TODO.md` | file d'idées, pilotée par les tâches automatiques |
 | `google39246ecb7544994e.html` | preuve de propriété du site pour Google (Search Console, vérification du Carnet) : **ne jamais le supprimer ni le modifier** |
