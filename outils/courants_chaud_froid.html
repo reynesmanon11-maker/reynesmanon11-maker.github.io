@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Courants chaud-froid</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;700&display=swap">
+<style>
+/* Mise en page : une seule colonne centrée — choix du montage, dessin, boutons. Pensé pour être projeté. */
+:root{
+  --fond:#f7f5f1; --encre:#26221e; --doux:#756b61; --trait:#ddd6cb; --accent:#b15f2c; --accent-encre:#ffffff;
+  --verre:#9a9186; --eau-neutre:#e6ecee;
+  --police:"Onest","Segoe UI",system-ui,-apple-system,Arial,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --fond:#1c1a17; --encre:#eee8df; --doux:#a99e91; --trait:#3d372f; --accent:#e08a52; --accent-encre:#1c1a17;
+    --verre:#8f867b; --eau-neutre:#33403f; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --fond:#1c1a17; --encre:#eee8df; --doux:#a99e91; --trait:#3d372f; --accent:#e08a52; --accent-encre:#1c1a17;
+  --verre:#8f867b; --eau-neutre:#33403f; color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{background:var(--fond);color:var(--encre);font-family:var(--police);font-size:16px;line-height:1.5;
+  padding-block:28px;padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px))}
+.page{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+h1{font-size:clamp(1.5rem,4vw,2rem);font-weight:700;line-height:1.15;margin:0}
+.chapo{margin:4px 0 0;color:var(--doux);max-width:60ch}
+button{font:inherit;cursor:pointer;color:var(--encre);background:transparent;border:1px solid var(--trait);border-radius:999px;padding:9px 18px;min-height:44px}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.choix{display:flex;gap:8px;flex-wrap:wrap}
+.choix button[aria-pressed="true"]{background:var(--encre);color:var(--fond);border-color:var(--encre);font-weight:500}
+canvas{display:block;width:100%}
+.etat{margin:0;min-height:3em;text-align:center;max-width:60ch;align-self:center}
+.actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.principal{background:var(--accent);color:var(--accent-encre);border-color:var(--accent);font-weight:700;padding-inline:26px}
+.pied{font-size:.8rem;color:var(--doux);margin:0}
+@media (prefers-reduced-motion: reduce){*{transition:none !important;animation:none !important}}
+</style>
+
+<div class="page">
+  <header>
+    <h1>Courants chaud-froid</h1>
+    <p class="chapo" id="chapo"></p>
+  </header>
+
+  <div class="choix" role="group" aria-label="Choix du montage">
+    <button type="button" id="mode-temperature" aria-pressed="true">Chaud / froid</button>
+    <button type="button" id="mode-sel" aria-pressed="false">Doux / salé</button>
+    <button type="button" id="mode-temoin" aria-pressed="false">Témoin</button>
+    <button type="button" id="mode-vent" aria-pressed="false">Le vent : les alizés</button>
+  </div>
+
+  <canvas id="toile" role="img" aria-label="Dessin de l'expérience. Ce qui se passe est décrit sous le dessin."></canvas>
+  <p class="etat" id="etat" aria-live="polite"></p>
+
+  <div class="actions">
+    <button class="principal" id="btn-robinets" type="button">Ouvrir les robinets</button>
+    <button id="btn-reinit" type="button">Recommencer</button>
+  </div>
+
+  <p class="pied">Modèle simplifié : le sens des déplacements est le bon, pas les durées ni les épaisseurs.</p>
+</div>
+
+<script>
+"use strict";
+/* ============================================================
+   1. DONNÉES — ZONE À MODIFIER
+   ============================================================ */
+// a = eau de la colonne A (la plus légère), b = eau de la colonne B (la plus lourde).
+// ecart : 0 = même eau (rien ne bouge) ; plus il est grand, plus l'échange est rapide.
+var MODES = {
+  temperature: {a:{nom:"eau chaude", detail:"45 °C", couleur:"#dc5a4e"},
+                b:{nom:"eau froide", detail:"8 °C", couleur:"#3f7fcf"}, ecart:1},
+  sel:         {a:{nom:"eau douce", detail:"sans sel", couleur:"#e6b23a"},
+                b:{nom:"eau salée", detail:"35 g de sel par litre", couleur:"#3a9c70"}, ecart:2.2},
+  temoin:      {a:{nom:"eau rouge", detail:"20 °C", couleur:"#dc5a4e"},
+                b:{nom:"eau bleue", detail:"20 °C", couleur:"#3f7fcf"}, ecart:0}
+};
+// Le bac du vent : l'océan Pacifique vu en coupe, l'Australie à gauche (ouest), le Pérou à droite (est).
+var VENT = {
+  chaude:"#dc5a4e", froide:"#3f7fcf",
+  tempOuest:29, tempEstVent:21,   // températures de surface moyennes près de Darwin et de Lima (NOAA ERSST v5, 1991-2020)
+  duree:5                         // secondes pour que le vent installe ou défasse la pente
+};
+var CHAPO = {
+  colonnes:"Deux colonnes d'eau reliées par un tuyau en haut et un tuyau en bas. Choisissez un montage, ouvrez les robinets et observez.",
+  vent:"Un bac d'eau vu en 3D : une couche d'eau chaude en surface, de l'eau froide en dessous. Faites souffler les alizés et observez."
+};
+var RYTHME = 0.11;                  // vitesse de l'échange (≈ 20 s pour le montage chaud / froid)
+var L = 760, HT = 440;              // dimensions logiques du dessin
+var GEO = {ax:170, bx:480, larg:110, haut:70, surface:100, fond:400, tuyauHaut:140, tuyauBas:360, ep:18, robinets:[340, 420]};
+// géométrie du bac en perspective : face avant + décalage vers l'arrière (ox, oy)
+var BAC = {x0:80, x1:560, bord:150, surface:180, fond:378, ox:110, oy:-70, epaisseur:78};
+
+/* ============================================================
+   2. ÉTAT
+   ============================================================ */
+var etat, modeActif = "temperature";
+var mouvementReduit = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function nouvelEtat(){
+  // v : part d'eau échangée (0 à 0,5) ; w : effet du vent (0 = pas de pente, 1 = pente installée)
+  etat = {v:0, duree:0, cible:0, ouverture:0, dejaOuvert:false, phase:"", w:0, flux:0};
+}
+
+/* ============================================================
+   3. MOTEUR (modèle)
+   ============================================================ */
+function avancer(dt){
+  if (modeActif === "vent"){
+    var wAvant = etat.w;
+    avancerVent(dt);
+    etat.dw = dt > 0 ? (etat.w - wAvant) / dt : 0;   // > 0 : la pente se forme ; < 0 : l'eau chaude revient
+    return;
+  }
+  avancerColonnes(dt);
+}
+function avancerVent(dt){
+  if (mouvementReduit) etat.w = etat.cible;
+  else if (etat.w < etat.cible) etat.w = Math.min(1, etat.w + dt / VENT.duree);
+  else if (etat.w > etat.cible) etat.w = Math.max(0, etat.w - dt / VENT.duree);
+  // le dessin du vent suit le bouton, un peu plus vite que l'eau
+  etat.flux += (etat.cible - etat.flux) * Math.min(1, dt * 1.5);
+}
+
+/* ---- l'eau en mouvement : des traînées emportées par le courant ----
+   Le courant suit une grande boucle dans la coupe : vers l'ouest en surface, il plonge côté Australie,
+   revient vers l'est en profondeur et remonte côté Pérou (remontée d'eau froide).
+   Fonction de courant psi = sin(pi x) * sin(pi s(y)), avec s(y) = y^0,6 pour que le courant soit plus fort près de la surface. */
+var PARTICULES = [], NB_PARTICULES = 170;
+function nouvelleParticule(p){
+  p = p || {};
+  p.x = 0.02 + Math.random() * 0.96; p.y = 0.02 + Math.random() * 0.96;
+  p.age = 0; p.vie = 3 + Math.random() * 5;
+  return p;
+}
+function initParticules(){ PARTICULES = []; for (var i = 0; i < NB_PARTICULES; i++){ var p = nouvelleParticule(); p.age = Math.random() * p.vie; PARTICULES.push(p); } }
+function forceCourant(){
+  // vent installé : courant permanent ; pente en train de changer : l'eau chaude « glisse » (vers l'ouest ou, à l'arrêt du vent, vers l'est)
+  return -(0.04 * lisse(etat.w) + 0.32 * (etat.dw || 0));
+}
+function vitesse(x, y){
+  var yy = Math.max(0.02, y), s = Math.pow(yy, 0.6), ds = 0.6 * Math.pow(yy, -0.4);
+  var k = forceCourant();
+  return [k * Math.sin(Math.PI * x) * Math.PI * Math.cos(Math.PI * s) * ds * 0.6,
+          -k * Math.PI * Math.cos(Math.PI * x) * Math.sin(Math.PI * s) * 0.6];
+}
+function avancerParticules(dt){
+  for (var i = 0; i < PARTICULES.length; i++){
+    var p = PARTICULES[i], v = vitesse(p.x, p.y);
+    p.x += v[0] * dt; p.y += v[1] * dt; p.age += dt;
+    if (p.age > p.vie || p.x < 0.01 || p.x > 0.99 || p.y < 0.01 || p.y > 0.99) nouvelleParticule(p);
+  }
+}
+function ecran(x, y){ var ys = hauteurSurface(x); return [xDe(x), ys + y * (BAC.fond - ys)]; }
+function dessinerParticules(){
+  ctx.lineCap = "round";
+  for (var i = 0; i < PARTICULES.length; i++){
+    var p = PARTICULES[i], v = vitesse(p.x, p.y), sp = Math.hypot(v[0], v[1]);
+    var fondu = Math.min(1, p.age / 0.8, (p.vie - p.age) / 0.8);   // apparition et disparition en douceur
+    var a = ecran(p.x, p.y), q = ecran(Math.min(0.995, Math.max(0.005, p.x - v[0] * 0.5)), Math.min(0.995, Math.max(0.005, p.y - v[1] * 0.5)));
+    ctx.globalAlpha = Math.max(0, fondu) * (0.12 + Math.min(0.3, sp * 4));
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(a[0] + 0.5, a[1]); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function avancerColonnes(dt){
+  if (mouvementReduit) etat.ouverture = etat.cible;
+  else if (etat.ouverture < etat.cible) etat.ouverture = Math.min(etat.cible, etat.ouverture + dt / 0.4);
+  else if (etat.ouverture > etat.cible) etat.ouverture = Math.max(etat.cible, etat.ouverture - dt / 0.4);
+  if (etat.ouverture >= 1){
+    etat.duree += dt;
+    // l'échange ralentit à mesure que les deux colonnes se ressemblent
+    etat.v = Math.min(0.5, etat.v + RYTHME * MODES[modeActif].ecart * (0.5 - etat.v) * dt);
+  }
+}
+function intensiteFlux(){
+  if (modeActif === "vent") return etat.flux;
+  if (etat.ouverture < 1 || MODES[modeActif].ecart === 0) return 0;
+  return (0.5 - etat.v) / 0.5;
+}
+// pente douce (ease) pour que l'eau glisse sans à-coup
+function lisse(t){ return t * t * (3 - 2 * t); }
+// épaisseur de la couche chaude selon la position (0 = ouest/Australie, 1 = est/Pérou)
+function epaisseurChaude(xn){
+  var w = lisse(etat.w);
+  return Math.max(0, BAC.epaisseur * (1 + w * 1.25 * (1 - 2 * xn)));
+}
+// le vent pousse aussi l'eau vers l'ouest : la surface y est un peu plus haute
+function hauteurSurface(xn){ return BAC.surface - 7 * lisse(etat.w) * (1 - 2 * xn); }
+
+/* ============================================================
+   4. AFFICHAGE
+   ============================================================ */
+var toile = document.getElementById("toile"), ctx = toile.getContext("2d");
+var echelle = 1, etroit = false, phaseChevrons = 0, phaseVent = 0;
+
+function ajusterToile(){
+  // Retina : hauteur imposée en CSS, puis width = largeur CSS × densité de pixels.
+  var largeurCss = Math.max(200, toile.parentElement.clientWidth);
+  var hauteurCss = largeurCss * HT / L, dpr = window.devicePixelRatio || 1;
+  toile.style.height = hauteurCss + "px";
+  toile.width = Math.round(largeurCss * dpr); toile.height = Math.round(hauteurCss * dpr);
+  echelle = toile.width / L; etroit = largeurCss < 520;
+}
+function jeton(nom){ return getComputedStyle(document.documentElement).getPropertyValue(nom).trim(); }
+function texte(t, x, y, taille, couleur, gras, alignement){
+  ctx.font = (gras ? "700 " : "400 ") + Math.round(taille * (etroit ? 1.4 : 1)) + "px Onest, 'Segoe UI', system-ui, Arial, sans-serif";
+  ctx.textAlign = alignement || "center"; ctx.textBaseline = "middle"; ctx.fillStyle = couleur; ctx.fillText(t, x, y);
+}
+function texteFond(t, x, y, taille, couleur, gras, alignement){
+  // texte sur un petit cartouche clair, pour rester lisible par-dessus l'eau
+  ctx.font = (gras ? "700 " : "400 ") + Math.round(taille * (etroit ? 1.4 : 1)) + "px Onest, 'Segoe UI', system-ui, Arial, sans-serif";
+  var lg = ctx.measureText(t).width, h = taille * (etroit ? 1.4 : 1) + 8, al = alignement || "center";
+  var xg = al === "center" ? x - lg / 2 : (al === "right" ? x - lg : x);
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(xg - 6, y - h / 2, lg + 12, h, 6) : ctx.rect(xg - 6, y - h / 2, lg + 12, h); ctx.fill();
+  texte(t, x, y, taille, couleur, gras, al);
+}
+function rectArrondi(x, y, w, h, r){
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + h - r); ctx.quadraticCurveTo(x, y + h, x + r, y + h);
+  ctx.lineTo(x + w - r, y + h); ctx.quadraticCurveTo(x + w, y + h, x + w, y + h - r); ctx.lineTo(x + w, y);
+}
+
+// ---------- montages à deux colonnes ----------
+// Une colonne : eau légère au-dessus de l'interface, eau lourde dessous, zone de mélange entre les deux.
+function dessinerColonne(x, yInterface, flou, lettre, eau, cote){
+  var g = GEO, m = MODES[modeActif], encre = jeton("--encre"), doux = jeton("--doux");
+  var h = g.fond - g.surface, p = (yInterface - g.surface) / h, d = flou / h;
+  var deg = ctx.createLinearGradient(0, g.surface, 0, g.fond);
+  deg.addColorStop(0, p <= 0 ? m.b.couleur : m.a.couleur);
+  if (p > 0 && p < 1){ deg.addColorStop(Math.max(0, p - d), m.a.couleur); deg.addColorStop(Math.min(1, p + d), m.b.couleur); }
+  deg.addColorStop(1, p >= 1 ? m.a.couleur : m.b.couleur);
+  ctx.save(); rectArrondi(x, g.haut, g.larg, g.fond - g.haut, 10); ctx.closePath(); ctx.clip();
+  ctx.fillStyle = deg; ctx.fillRect(x, g.surface, g.larg, h); ctx.restore();
+  ctx.strokeStyle = jeton("--verre"); ctx.lineWidth = 2; rectArrondi(x, g.haut, g.larg, g.fond - g.haut, 10); ctx.stroke();
+  texte(lettre, x + g.larg / 2, g.haut - 40, 18, encre, true);
+  texte(eau.detail, x + g.larg / 2, g.haut - 18, 13, doux, false);
+  // étiquettes des couches, à l'extérieur : l'information ne repose pas sur la couleur seule
+  var xt = cote < 0 ? x - 12 : x + g.larg + 12, al = cote < 0 ? "right" : "left";
+  if (yInterface - g.surface > 30) texte(m.a.nom, xt, (g.surface + yInterface) / 2, 14, encre, false, al);
+  if (g.fond - yInterface > 30) texte(m.b.nom, xt, (yInterface + g.fond) / 2, 14, encre, false, al);
+}
+function dessinerTuyau(yc, partA, partB){
+  var g = GEO, m = MODES[modeActif], x0 = g.ax + g.larg, x1 = g.bx, lg = x1 - x0, y = yc - g.ep / 2;
+  ctx.fillStyle = jeton("--eau-neutre"); ctx.fillRect(x0, y, lg, g.ep);
+  ctx.fillStyle = m.a.couleur; ctx.fillRect(x0, y, lg * partA, g.ep);
+  ctx.fillStyle = m.b.couleur; ctx.fillRect(x1 - lg * partB, y, lg * partB, g.ep);
+  ctx.strokeStyle = jeton("--verre"); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.moveTo(x0, y + g.ep); ctx.lineTo(x1, y + g.ep); ctx.stroke();
+}
+function dessinerRobinet(x, yc){
+  // manette en travers du tuyau = fermé ; dans l'axe du tuyau = ouvert
+  ctx.save(); ctx.translate(x, yc); ctx.rotate((1 - etat.ouverture) * Math.PI / 2);
+  ctx.strokeStyle = jeton("--accent"); ctx.lineWidth = 5; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-17, 0); ctx.lineTo(17, 0); ctx.stroke(); ctx.restore();
+  ctx.fillStyle = jeton("--fond"); ctx.strokeStyle = jeton("--accent"); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x, yc, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+}
+function dessinerChevrons(yc, sens, force){
+  if (force <= 0.03) return;
+  var g = GEO, x0 = g.ax + g.larg, lg = g.bx - x0, n = mouvementReduit ? 1 : 3;
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.globalAlpha = Math.min(1, 0.4 + force);
+  for (var i = 0; i < n; i++){
+    var p = mouvementReduit ? 0.5 : ((i / n + phaseChevrons) % 1);
+    if (sens < 0) p = 1 - p;
+    var x = x0 + p * lg;
+    ctx.beginPath(); ctx.moveTo(x - 4 * sens, yc - 4); ctx.lineTo(x + 3 * sens, yc); ctx.lineTo(x - 4 * sens, yc + 4); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+function rendreColonnes(){
+  var g = GEO, m = MODES[modeActif];
+  var milieu = (g.tuyauHaut + g.tuyauBas) / 2, part = etat.v / 0.5;
+  var flou = Math.min(34, 4 + 5 * Math.sqrt(etat.duree));
+  // chaque bout de tuyau contient l'eau de sa colonne jusqu'au robinet ; l'écoulement pousse ensuite la couleur
+  var bout = (g.robinets[0] - (g.ax + g.larg)) / (g.bx - g.ax - g.larg);
+  var melange = etat.dejaOuvert ? Math.min(0.08, 0.02 * Math.sqrt(etat.duree)) : 0;
+  var front = Math.min(1, etat.v * 25);
+  var aHaut = Math.min(1, bout + melange + front), bHaut = Math.min(1 - aHaut, bout + melange);
+  var bBas = Math.min(1, bout + melange + front), aBas = Math.min(1 - bBas, bout + melange);
+  dessinerTuyau(g.tuyauHaut, aHaut, bHaut); dessinerTuyau(g.tuyauBas, aBas, bBas);
+  dessinerColonne(g.ax, g.fond - part * (g.fond - milieu), flou, "A", m.a, -1);
+  dessinerColonne(g.bx, g.surface + part * (milieu - g.surface), flou, "B", m.b, 1);
+  var force = intensiteFlux();
+  dessinerChevrons(g.tuyauHaut, 1, force); dessinerChevrons(g.tuyauBas, -1, force);
+  for (var i = 0; i < 2; i++){ dessinerRobinet(g.robinets[i], g.tuyauHaut); dessinerRobinet(g.robinets[i], g.tuyauBas); }
+  ctx.strokeStyle = jeton("--trait"); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(g.ax - 40, g.fond + 1); ctx.lineTo(g.bx + g.larg + 40, g.fond + 1); ctx.stroke();
+}
+
+// ---------- le bac du vent, en perspective ----------
+function melangeCouleur(c1, c2, t){
+  var a = parseInt(c1.slice(1), 16), b = parseInt(c2.slice(1), 16);
+  var r = Math.round(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
+  var g = Math.round(((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t);
+  var bl = Math.round((a & 255) * (1 - t) + (b & 255) * t);
+  return "rgb(" + r + "," + g + "," + bl + ")";
+}
+function xDe(xn){ return BAC.x0 + xn * (BAC.x1 - BAC.x0); }
+function fleche(x1, y1, x2, y2, couleur, ep, tete){
+  var a = Math.atan2(y2 - y1, x2 - x1);
+  ctx.strokeStyle = couleur; ctx.fillStyle = couleur; ctx.lineWidth = ep; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2 - Math.cos(a) * tete * 0.6, y2 - Math.sin(a) * tete * 0.6); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - tete * Math.cos(a - 0.45), y2 - tete * Math.sin(a - 0.45));
+  ctx.lineTo(x2 - tete * Math.cos(a + 0.45), y2 - tete * Math.sin(a + 0.45)); ctx.closePath(); ctx.fill();
+}
+// point sur la boucle du courant (face avant) : surface vers l'ouest, descente, fond vers l'est, remontée
+function pointBoucle(s){
+  var xa = xDe(0.06), xb = xDe(0.94), yh = BAC.surface + 22, yb = BAC.fond - 26;
+  var l1 = xb - xa, l2 = yb - yh, tot = 2 * l1 + 2 * l2, d = (s % 1) * tot;
+  if (d < l1) return [xb - d, yh, "surface"];
+  d -= l1; if (d < l2) return [xa, yh + d, "descente"];
+  d -= l2; if (d < l1) return [xa + d, yb, "fond"];
+  d -= l1; return [xb, yb - d, "remontee"];
+}
+function rendreVent(){
+  var b = BAC, encre = jeton("--encre"), doux = jeton("--doux"), verre = jeton("--verre");
+  var N = 48, i, xn, x, w = lisse(etat.w);
+  var ox = b.ox, oy = b.oy;
+
+  // 1. arêtes arrière du bac (derrière l'eau)
+  ctx.strokeStyle = verre; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.55;
+  ctx.beginPath();
+  ctx.moveTo(b.x0 + ox, b.bord + oy); ctx.lineTo(b.x0 + ox, b.fond + oy); ctx.lineTo(b.x1 + ox, b.fond + oy);
+  ctx.moveTo(b.x0, b.fond); ctx.lineTo(b.x0 + ox, b.fond + oy);
+  ctx.stroke(); ctx.globalAlpha = 1;
+
+  // 2. face de droite (côté Pérou) : coupe de l'eau, un peu plus sombre
+  var sE = hauteurSurface(1), tE = sE + epaisseurChaude(1);
+  ctx.fillStyle = VENT.chaude;
+  ctx.beginPath(); ctx.moveTo(b.x1, sE); ctx.lineTo(b.x1 + ox, sE + oy); ctx.lineTo(b.x1 + ox, tE + oy); ctx.lineTo(b.x1, tE); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = VENT.froide;
+  ctx.beginPath(); ctx.moveTo(b.x1, tE); ctx.lineTo(b.x1 + ox, tE + oy); ctx.lineTo(b.x1 + ox, b.fond + oy); ctx.lineTo(b.x1, b.fond); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(0,0,0,0.16)";
+  ctx.beginPath(); ctx.moveTo(b.x1, sE); ctx.lineTo(b.x1 + ox, sE + oy); ctx.lineTo(b.x1 + ox, b.fond + oy); ctx.lineTo(b.x1, b.fond); ctx.closePath(); ctx.fill();
+
+  // 3. surface de l'eau (dessus) : rouge là où la couche chaude est épaisse, bleue là où l'eau froide affleure
+  for (i = 0; i < N; i++){
+    var xa = i / N, xb = (i + 1) / N, e = epaisseurChaude((xa + xb) / 2);
+    var t = Math.max(0, Math.min(1, 1 - e / 14));
+    ctx.fillStyle = melangeCouleur(VENT.chaude, VENT.froide, t);
+    var ya = hauteurSurface(xa), yb2 = hauteurSurface(xb);
+    ctx.beginPath(); ctx.moveTo(xDe(xa), ya); ctx.lineTo(xDe(xb) + 0.6, yb2); ctx.lineTo(xDe(xb) + ox + 0.6, yb2 + oy); ctx.lineTo(xDe(xa) + ox, ya + oy); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.18)";   // reflet léger : on voit que c'est le dessus
+  ctx.beginPath(); ctx.moveTo(b.x0, hauteurSurface(0)); ctx.lineTo(b.x1, hauteurSurface(1)); ctx.lineTo(b.x1 + ox, hauteurSurface(1) + oy); ctx.lineTo(b.x0 + ox, hauteurSurface(0) + oy); ctx.closePath(); ctx.fill();
+
+  // 4. face avant : la coupe de l'océan. Pas de trait net entre les deux eaux :
+  //    on passe en douceur du chaud au froid, comme dans un vrai océan.
+  var NF = 120;
+  for (i = 0; i < NF; i++){
+    var xa2 = i / NF, xb3 = (i + 1) / NF, xm = (xa2 + xb3) / 2;
+    var ys = hauteurSurface(xm), e2 = epaisseurChaude(xm), h2 = b.fond - ys;
+    var deg = ctx.createLinearGradient(0, ys, 0, b.fond);
+    var pTh = Math.max(0, Math.min(1, e2 / h2)), flouH = 0.11;
+    if (e2 < 3){ deg.addColorStop(0, melangeCouleur(VENT.chaude, VENT.froide, 0.85)); deg.addColorStop(0.12, VENT.froide); }
+    else {
+      deg.addColorStop(0, VENT.chaude);
+      deg.addColorStop(Math.max(0, pTh - flouH), VENT.chaude);
+      deg.addColorStop(Math.min(1, pTh + flouH), VENT.froide);
+    }
+    deg.addColorStop(1, "#2f63a8");   // le fond est un peu plus sombre : l'eau y est la plus froide
+    ctx.fillStyle = deg;
+    ctx.beginPath(); ctx.moveTo(xDe(xa2), hauteurSurface(xa2)); ctx.lineTo(xDe(xb3) + 0.7, hauteurSurface(xb3));
+    ctx.lineTo(xDe(xb3) + 0.7, b.fond); ctx.lineTo(xDe(xa2), b.fond); ctx.closePath(); ctx.fill();
+  }
+
+  // 5. verre du bac : face avant, arêtes de devant et du dessus
+  ctx.strokeStyle = verre; ctx.lineWidth = 2.5;
+  ctx.strokeRect(b.x0, b.bord, b.x1 - b.x0, b.fond - b.bord);
+  ctx.beginPath();
+  ctx.moveTo(b.x0, b.bord); ctx.lineTo(b.x0 + ox, b.bord + oy); ctx.lineTo(b.x1 + ox, b.bord + oy); ctx.lineTo(b.x1, b.bord);
+  ctx.moveTo(b.x1 + ox, b.bord + oy); ctx.lineTo(b.x1 + ox, b.fond + oy); ctx.lineTo(b.x1, b.fond);
+  ctx.stroke();
+
+  // 6. l'eau qui bouge : de petites traînées emportées par le courant (pas de flèches)
+  dessinerParticules();
+
+  // 7. les alizés au-dessus de l'eau, de l'est (Pérou) vers l'ouest (Australie)
+  var aV = etat.cible ? Math.min(1, etat.flux * 1.4) : etat.flux;
+  if (aV > 0.04){
+    ctx.globalAlpha = aV;
+    // d'où vient le vent : un nuage qui souffle, côté Pérou
+    var xv = b.x1 + 95, yv = b.bord - 95;
+    ctx.font = Math.round(46 * (etroit ? 1.3 : 1)) + "px 'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    // l'emoji souffle vers la droite : on le retourne en miroir pour qu'il souffle vers l'ouest (l'Australie)
+    ctx.save(); ctx.translate(xv, yv); ctx.scale(-1, 1); ctx.fillText("🌬️", 0, 0); ctx.restore();
+    texteFond("Les alizés soufflent du Pérou vers l'Australie", xv - 40, yv - 42, 15, "#3f5a70", true, "right");
+    // une seule rangée de grandes flèches qui filent vers l'ouest
+    for (var j = 0; j < 3; j++){
+      var pp = ((j / 3 + (mouvementReduit ? 0 : phaseVent)) % 1);
+      var xs = b.x1 + 20 - pp * (b.x1 - b.x0 - 20), ys = b.bord - 92;
+      fleche(xs + 80, ys, xs, ys, "#5e7d96", 6, 20);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // 8. étiquettes : l'information ne repose pas sur la couleur seule
+  var eO = epaisseurChaude(0.18);
+  if (eO > 26) texteFond("eau chaude", xDe(0.2), hauteurSurface(0.18) + eO / 2, 15, encre, true);
+  texteFond("eau froide", xDe(0.42), b.fond - 34, 15, encre, true);
+  if (w > 0.55){
+    ctx.globalAlpha = Math.min(1, (w - 0.55) / 0.3);
+    texteFond("l'eau froide remonte", xDe(0.86), b.surface + 60, 14, encre, true, "right");
+    ctx.globalAlpha = 1;
+  }
+  // sur téléphone, le texte est agrandi : on raccourcit pour que les deux noms ne se chevauchent pas
+  texte(etroit ? "◀ Ouest : Darwin" : "◀ Ouest : Darwin (Australie)", b.x0, b.fond + 26, 16, encre, true, "left");
+  texte(etroit ? "Est : Lima ▶" : "Est : Lima (Pérou) ▶", b.x1, b.fond + 26, 16, encre, true, "right");
+  // températures de surface aux deux bouts
+  var tEst = Math.round(VENT.tempOuest - (VENT.tempOuest - VENT.tempEstVent) * Math.min(1, w * 1.1));
+  texte("eau de surface : ≈ " + VENT.tempOuest + " °C", b.x0, b.fond + 50, 14, doux, false, "left");
+  texte("eau de surface : ≈ " + tEst + " °C", b.x1, b.fond + 50, 14, doux, false, "right");
+}
+function rendre(){
+  ctx.setTransform(echelle, 0, 0, echelle, 0, 0); ctx.clearRect(0, 0, L, HT);
+  if (modeActif === "vent") rendreVent(); else rendreColonnes();
+}
+function majuscule(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
+function majEtat(){
+  var phase, t;
+  if (modeActif === "vent"){
+    if (etat.cible === 1) phase = etat.w >= 0.98 ? "v-fin" : "v-cours";
+    else phase = etat.dejaOuvert ? (etat.w <= 0.02 ? "v-retour-fin" : "v-retour") : "v-depart";
+    if (phase === etat.phase) return;
+    etat.phase = phase;
+    if (phase === "v-depart") t = "Sans vent : l'eau chaude reste en surface sur toute la largeur du bac, comme une couverture.";
+    if (phase === "v-cours") t = "Les alizés soufflent du Pérou vers l'Australie : ils poussent l'eau chaude de surface vers l'ouest.";
+    if (phase === "v-fin") t = "L'eau chaude s'accumule côté Australie. Côté Pérou, l'eau froide du fond remonte pour la remplacer : la mer y est froide.";
+    if (phase === "v-retour") t = "Le vent faiblit : l'eau chaude n'est plus poussée et revient vers le Pérou… C'est ce qui se passe pendant El Niño !";
+    if (phase === "v-retour-fin") t = "Sans les alizés, l'eau chaude recouvre de nouveau tout l'océan, jusqu'au Pérou.";
+    document.getElementById("etat").textContent = t;
+    return;
+  }
+  var m = MODES[modeActif];
+  if (etat.cible === 0) phase = etat.dejaOuvert ? "pause" : "depart";
+  else if (m.ecart === 0) phase = "temoin";
+  else phase = etat.v >= 0.46 ? "fin" : "cours";
+  if (phase === etat.phase) return;
+  etat.phase = phase;
+  if (phase === "depart") t = "Robinets fermés. Colonne A : " + m.a.nom + ". Colonne B : " + m.b.nom + ".";
+  if (phase === "pause") t = "Robinets refermés : plus rien ne circule.";
+  if (phase === "temoin") t = "Robinets ouverts, même eau des deux côtés : rien ne circule.";
+  if (phase === "cours") t = majuscule(m.a.nom) + " : elle passe par le tuyau du haut. " + majuscule(m.b.nom) + " : elle passe par le tuyau du bas.";
+  if (phase === "fin") t = "Dans chaque colonne, l'" + m.a.nom + " est au-dessus et l'" + m.b.nom + " au fond.";
+  document.getElementById("etat").textContent = t;
+}
+
+/* ============================================================
+   5. NAVIGATION, INIT
+   ============================================================ */
+var TOUS = Object.keys(MODES).concat(["vent"]);
+function majBoutons(){
+  TOUS.forEach(function(m){ document.getElementById("mode-" + m).setAttribute("aria-pressed", m === modeActif ? "true" : "false"); });
+  var b = document.getElementById("btn-robinets");
+  if (modeActif === "vent") b.textContent = etat.cible ? "Arrêter le vent" : "Faire souffler les alizés";
+  else b.textContent = etat.cible ? "Fermer les robinets" : "Ouvrir les robinets";
+  document.getElementById("chapo").textContent = modeActif === "vent" ? CHAPO.vent : CHAPO.colonnes;
+}
+function recommencer(){ nouvelEtat(); majBoutons(); majEtat(); }
+TOUS.forEach(function(m){
+  document.getElementById("mode-" + m).addEventListener("click", function(){ modeActif = m; recommencer(); });
+});
+document.getElementById("btn-robinets").addEventListener("click", function(){
+  etat.cible = etat.cible ? 0 : 1;
+  if (etat.cible) etat.dejaOuvert = true;
+  majBoutons(); majEtat();
+});
+document.getElementById("btn-reinit").addEventListener("click", recommencer);
+window.addEventListener("resize", ajusterToile);
+
+var dernier = 0;
+function boucle(t){
+  var dt = Math.min(0.1, (t - dernier) / 1000 || 0); dernier = t;
+  avancer(dt);
+  if (modeActif === "vent"){
+    if (!mouvementReduit) avancerParticules(dt);
+    phaseVent = (phaseVent + dt * 0.35 * Math.max(0.2, etat.flux)) % 1;
+  } else phaseChevrons = (phaseChevrons + dt * 0.4 * (0.3 + intensiteFlux())) % 1;
+  majEtat(); rendre();
+  requestAnimationFrame(boucle);
+}
+nouvelEtat(); initParticules(); ajusterToile(); majBoutons(); majEtat(); rendre();
+requestAnimationFrame(boucle);
+</script>
+
+</html>
