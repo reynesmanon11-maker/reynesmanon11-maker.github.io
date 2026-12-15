@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Correction·IA v10.0 — mode COLLÈGE : évaluation par compétences I/F/S/E selon le niveau (6e cycle 3 / 5e-4e-3e cycle 4), grille de compétences + reformulation élève, correction par compétences, note optionnelle, suivi d'acquisition -->
+<!-- Correction·IA v10.1 — dépôt groupé : un zip / plusieurs fichiers / un dossier, association élève↔fichier par le numéro d'anonymat (DNB26-XX-XXX), tableau de vérification et ajout en masse à la file. (v10.0 : mode collège I/F/S/E) -->
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
@@ -318,7 +318,7 @@
 </div>
 
 <div id="topbar">
-  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.0</span></div>
+  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.1</span></div>
   <div class="row"><button class="pillbtn" id="forgetKeyBtn">🔒 Oublier la clé</button></div>
 </div>
 
@@ -430,10 +430,11 @@
     <div class="card" id="c-addcard">
       <h3>2. Ajouter des copies scannées à la file</h3>
       <div class="sub">Déposez la copie d'un élève (PDF scanné, photos ou Word), choisissez l'élève, ajoutez à la file. Répétez pour chaque élève.</div>
-      <div class="row"><div class="col" style="max-width:280px"><label>Élève</label><select id="c-eleve"></select></div></div>
+      <div class="row" id="c-elerow"><div class="col" style="max-width:280px"><label>Élève</label><select id="c-eleve"></select></div></div>
       <div class="tabbar2" style="margin-top:12px">
         <div class="chip on" data-src="fichiers">📎 Copie scannée (PDF / photos / Word)</div>
         <div class="chip" data-src="texte">📝 Texte collé</div>
+        <div class="chip" data-src="groupe">📦 Dépôt groupé (zip / plusieurs fichiers)</div>
       </div>
       <textarea class="field" id="c-texte" placeholder="Collez ici le texte de la copie de l'élève…" style="display:none"></textarea>
       <div id="c-filearea">
@@ -441,7 +442,22 @@
         <input type="file" id="c-fileinput" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.docx" multiple style="display:none">
         <div class="filelist" id="c-filelist"></div>
       </div>
-      <div class="row" style="margin-top:12px"><button class="btn" id="c-addqueue">➕ Ajouter à la file</button></div>
+      <div id="c-grouparea" style="display:none">
+        <div class="sub" style="margin-bottom:8px">Déposez d'un coup toutes les copies : un <b>.zip</b>, plusieurs fichiers, ou un dossier. Chaque fichier est associé à son élève grâce au numéro d'anonymat (ex. <b>DNB26-01-021</b>) présent dans son nom ou le nom de son dossier.</div>
+        <div class="dropzone" id="cg-dropzone"><span class="dz-ic">📦</span>Déposer un <b>.zip</b>, plusieurs fichiers, ou un dossier entier</div>
+        <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
+          <button class="btn secondary small" id="cg-pickfiles" type="button">📄 Choisir des fichiers…</button>
+          <button class="btn secondary small" id="cg-pickdir" type="button">📁 Choisir un dossier…</button>
+        </div>
+        <input type="file" id="cg-fileinput" accept=".zip,application/zip,image/png,image/jpeg,image/webp,image/gif,application/pdf,.docx" multiple style="display:none">
+        <input type="file" id="cg-dirinput" webkitdirectory directory multiple style="display:none">
+        <div id="cg-status"></div>
+        <div id="cg-table" style="overflow-x:auto"></div>
+        <div id="cg-missing"></div>
+        <div class="row" style="margin-top:12px"><button class="btn" id="cg-addall" style="display:none">➕ Ajouter tout à la file</button></div>
+        <div id="cg-progress" style="margin-top:10px"></div>
+      </div>
+      <div class="row" id="c-addrow" style="margin-top:12px"><button class="btn" id="c-addqueue">➕ Ajouter à la file</button></div>
       <div id="c-adderr"></div>
     </div>
     <div class="card">
@@ -895,12 +911,19 @@ function loadMammoth() {
 }
 async function docxToText(file) { await loadMammoth(); const buf = await file.arrayBuffer(); const r = await window.mammoth.extractRawText({ arrayBuffer: buf }); return r.value || ''; }
 function fileToB64(file) { return new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = ko; r.readAsDataURL(file); }); }
+// Lit UN fichier (PDF, image ou Word) → objet de copie, ou null si le type n'est pas géré.
+// Mécanisme unique réutilisé par l'ajout copie par copie ET par le dépôt groupé.
+async function readOneFile(f) {
+  const name = f.name || 'fichier';
+  if (/\.docx$/i.test(name)) return { name, isDoc: true, text: await docxToText(f) };
+  if (f.type === 'application/pdf' || /\.pdf$/i.test(name)) return { name, mediaType: 'application/pdf', base64: await fileToB64(f), isPdf: true };
+  if ((f.type || '').startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(name)) return { name, mediaType: f.type || mimeFromName(name), base64: await fileToB64(f) };
+  return null;
+}
 async function ingestFiles(list, arr, render) {
   for (const f of list) {
-    const name = f.name || 'fichier';
-    if (/\.docx$/i.test(name)) { try { arr.push({ name, isDoc: true, text: await docxToText(f) }); } catch (e) { alert('.docx illisible : ' + e.message); } }
-    else if (f.type === 'application/pdf') arr.push({ name, mediaType: 'application/pdf', base64: await fileToB64(f), isPdf: true });
-    else if (f.type.startsWith('image/')) arr.push({ name, mediaType: f.type, base64: await fileToB64(f) });
+    try { const o = await readOneFile(f); if (o) arr.push(o); }
+    catch (e) { alert((f.name || 'fichier') + ' illisible : ' + e.message); }
   }
   render();
 }
@@ -1272,6 +1295,9 @@ document.querySelectorAll('#panel-correction .tabbar2 .chip').forEach(chip => ch
   document.querySelectorAll('#panel-correction .tabbar2 .chip').forEach(c => c.classList.toggle('on', c === chip));
   $('c-texte').style.display = sourceMode === 'texte' ? '' : 'none';
   $('c-filearea').style.display = sourceMode === 'fichiers' ? '' : 'none';
+  $('c-grouparea').style.display = sourceMode === 'groupe' ? '' : 'none';
+  $('c-elerow').style.display = sourceMode === 'groupe' ? 'none' : '';
+  $('c-addrow').style.display = sourceMode === 'groupe' ? 'none' : '';
 }));
 $('c-dropzone').addEventListener('click', () => $('c-fileinput').click());
 $('c-dropzone').addEventListener('dragover', e => { e.preventDefault(); $('c-dropzone').classList.add('drag'); });
@@ -1299,6 +1325,164 @@ $('c-addqueue').onclick = () => {
   }
   item.devoirId = d.id; item.classeId = classe.id; queue.push(item); renderQueue();
 };
+
+// ════════ DÉPÔT GROUPÉ (zip / plusieurs fichiers / dossier) ════════
+// Code d'anonymat tolérant : DNB26-XX-XXX (maj/min, tiret/underscore/espace)
+const CODE_RE = /DNB\s*26[-_ ]?(\d{2})[-_ ]?(\d{3})/i;
+function codeFromPath(p) { const m = CODE_RE.exec(String(p || '')); return m ? `DNB26-${m[1]}-${m[2]}` : null; }
+function mimeFromName(n) { const e = (String(n).split('.').pop() || '').toLowerCase(); return ({ pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' })[e] || ''; }
+function isSystemPath(p) { const b = String(p).split('/').pop(); return /(^|\/)__MACOSX(\/|$)/.test(p) || b === '.DS_Store' || b === 'Thumbs.db' || b.startsWith('._'); }
+function isCopyFile(name) { return /\.(pdf|docx|png|jpe?g|webp|gif)$/i.test(name); }
+
+let jszipPromise = null;
+function loadJSZip() {
+  if (window.JSZip) return Promise.resolve();
+  if (!jszipPromise) jszipPromise = new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'; s.onload = ok; s.onerror = () => ko(new Error('Module zip non chargé (connexion ?)')); document.head.appendChild(s); });
+  return jszipPromise;
+}
+
+// Parcourt récursivement une entrée glissée (fichier ou dossier) → [{file, path}]
+function walkEntry(entry, prefix) {
+  return new Promise(res => {
+    if (!entry) return res([]);
+    if (entry.isFile) { entry.file(f => res([{ file: f, path: prefix + entry.name }]), () => res([])); }
+    else if (entry.isDirectory) {
+      const reader = entry.createReader(), acc = [];
+      const step = () => reader.readEntries(ents => {
+        if (!ents.length) { Promise.all(acc.map(e => walkEntry(e, prefix + entry.name + '/'))).then(a => res(a.flat())); return; }
+        acc.push(...ents); step();
+      }, () => res([]));
+      step();
+    } else res([]);
+  });
+}
+
+// Déplie les .zip présents → [{file, path}] (les chemins internes du zip sont conservés)
+async function expandZips(entries) {
+  const out = [];
+  for (const en of entries) {
+    if (/\.zip$/i.test(en.file.name)) {
+      await loadJSZip();
+      const zip = await window.JSZip.loadAsync(await en.file.arrayBuffer());
+      for (const rel of Object.keys(zip.files)) {
+        const zf = zip.files[rel]; if (zf.dir) continue;
+        const base = rel.split('/').pop();
+        const blob = await zf.async('blob');
+        out.push({ file: new File([blob], base, { type: mimeFromName(base) }), path: rel });
+      }
+    } else out.push(en);
+  }
+  return out;
+}
+
+let groupRows = [];
+async function handleGroupInput(entries) {
+  $('cg-status').innerHTML = '<div class="info-msg">Lecture des fichiers…</div>';
+  $('cg-table').innerHTML = ''; $('cg-missing').innerHTML = ''; $('cg-addall').style.display = 'none'; $('cg-progress').innerHTML = '';
+  try {
+    let all = await expandZips(entries);
+    all = all.filter(en => !isSystemPath(en.path) && isCopyFile(en.file.name));
+    if (!all.length) { $('cg-status').innerHTML = '<div class="err-msg">Aucun fichier de copie trouvé (PDF, image ou Word).</div>'; return; }
+    const classe = classeById($('c-classe').value);
+    const byCode = new Map(), noCode = [];
+    for (const en of all) { const code = codeFromPath(en.path); if (code) { if (!byCode.has(code)) byCode.set(code, []); byCode.get(code).push(en); } else noCode.push(en); }
+    const rows = [];
+    for (const [code, ens] of byCode) {
+      ens.sort((a, b) => a.file.name.localeCompare(b.file.name, 'fr'));
+      const el = classe ? (classe.eleves || []).find(e => codeFromPath(e.nom) === code) : null;
+      let status = 'ready', action = 'add';
+      if (!el) status = 'unknown';
+      else if (queue.some(q => q.eleveId === el.id && q.status !== 'err')) { status = 'dup'; action = 'replace'; }
+      rows.push({ id: uid(), code, files: ens, eleveId: el ? el.id : '', status, action });
+    }
+    for (const en of noCode) rows.push({ id: uid(), code: null, files: [en], eleveId: '', status: 'nocode', action: 'ignore' });
+    groupRows = rows;
+    $('cg-status').innerHTML = `<div class="ok-msg">${all.length} fichier(s) lus · ${rows.length} copie(s) détectée(s).</div>`;
+    renderGroupTable();
+  } catch (e) {
+    $('cg-status').innerHTML = `<div class="err-msg">Lecture impossible : ${esc(e.message)}</div>`;
+  }
+}
+
+function groupWillAdd(r) { return r.status === 'ready' || (r.status === 'dup' && r.action === 'replace') || (r.status === 'nocode' && !!r.eleveId); }
+
+function renderGroupTable() {
+  const classe = classeById($('c-classe').value), roster = classe ? (classe.eleves || []) : [];
+  const badge = { ready: '<span style="color:var(--green);font-weight:600">✅ prêt</span>', dup: '<span style="color:var(--amber);font-weight:600">⚠️ déjà dans la file</span>', unknown: '<span style="color:var(--red);font-weight:600">⚠️ code absent du roster</span>', nocode: '<span style="color:var(--amber);font-weight:600">⚠️ code introuvable</span>', err: '<span style="color:var(--red);font-weight:600">✕ erreur</span>', added: '<span style="color:var(--green);font-weight:600">✔ ajouté</span>' };
+  const rosterOpts = sel => '<option value="">— ignorer —</option>' + roster.map(e => `<option value="${e.id}"${e.id === sel ? ' selected' : ''}>${esc(e.nom)}</option>`).join('');
+  let html = '<table class="rtable"><thead><tr><th>Fichier(s)</th><th>Code</th><th>Élève</th><th>Nb</th><th>Statut</th></tr></thead><tbody>';
+  for (const r of groupRows) {
+    const fnames = r.files.map(f => esc(f.file.name)).join('<br>');
+    const elById = roster.find(e => e.id === r.eleveId);
+    let elCell;
+    if (r.status === 'nocode') elCell = `<select data-grel="${r.id}" style="font-size:.74rem;padding:4px;max-width:220px">${rosterOpts(r.eleveId)}</select>`;
+    else if (r.status === 'unknown') elCell = '<i style="color:var(--muted2)">aucun</i>';
+    else elCell = esc(elById ? elById.nom : '');
+    let statusCell = badge[r.status] || '';
+    if (r.status === 'dup') statusCell += ` <select data-gract="${r.id}" style="font-size:.72rem;padding:3px;margin-left:4px"><option value="replace"${r.action === 'replace' ? ' selected' : ''}>remplacer</option><option value="ignore"${r.action === 'ignore' ? ' selected' : ''}>ignorer</option></select>`;
+    html += `<tr><td>${fnames}</td><td style="font-family:'DM Mono',monospace;white-space:nowrap">${r.code ? esc(r.code) : '—'}</td><td>${elCell}</td><td style="text-align:center">${r.files.length}</td><td>${statusCell}</td></tr>`;
+  }
+  html += '</tbody></table>';
+  $('cg-table').innerHTML = html;
+  $('cg-table').querySelectorAll('[data-grel]').forEach(s => s.addEventListener('change', () => { const r = groupRows.find(x => x.id === s.dataset.grel); if (r) { r.eleveId = s.value; renderGroupTable(); } }));
+  $('cg-table').querySelectorAll('[data-gract]').forEach(s => s.addEventListener('change', () => { const r = groupRows.find(x => x.id === s.dataset.gract); if (r) { r.action = s.value; renderGroupTable(); } }));
+  // Copies manquantes : élèves du roster qu'aucune ligne ne couvre (ajoutée ou à ajouter)
+  const covered = new Set(groupRows.filter(r => (groupWillAdd(r) || r.status === 'added') && r.eleveId).map(r => r.eleveId));
+  const missing = roster.filter(e => !covered.has(e.id));
+  $('cg-missing').innerHTML = roster.length ? `<div class="${missing.length ? 'rtip' : 'ok-msg'}">${missing.length ? `📭 ${missing.length} copie(s) manquante(s) : ` + missing.map(e => esc(e.nom)).join(', ') : '✅ Tous les élèves du roster ont une copie.'}</div>` : '';
+  const n = groupRows.filter(groupWillAdd).length;
+  const btn = $('cg-addall');
+  btn.style.display = n ? '' : 'none';
+  btn.textContent = `➕ Ajouter tout à la file (${n} copie${n > 1 ? 's' : ''})`;
+}
+
+async function groupAddAll() {
+  const d = devoirById($('c-devoir').value);
+  if (!d || !d.grille) { $('cg-status').innerHTML = '<div class="err-msg">Choisissez un devoir avec une grille structurée (section 1).</div>'; return; }
+  const classe = classeById($('c-classe').value);
+  const toAdd = groupRows.filter(groupWillAdd);
+  if (!toAdd.length) return;
+  $('cg-addall').disabled = true;
+  const bar = $('cg-progress');
+  let done = 0, added = 0; const errs = [];
+  const draw = () => { bar.innerHTML = `<div class="bar-wrap"><div class="bar-fill" style="width:${Math.round(done / toAdd.length * 100)}%"></div></div><div style="font-size:.74rem;color:var(--muted2);margin-top:4px">${done}/${toAdd.length} traité(s) — ${added} ajoutée(s)</div>`; };
+  draw();
+  for (const r of toAdd) {
+    const el = eleveById(classe, r.eleveId);
+    if (!el) { done++; draw(); continue; }
+    if (r.status === 'dup' && r.action === 'replace') queue = queue.filter(q => q.eleveId !== el.id || q.status === 'err');
+    const arr = [];
+    for (const en of r.files) { try { const o = await readOneFile(en.file); if (o) arr.push(o); } catch (e) { errs.push(`${el.nom} — ${en.file.name} : ${e.message}`); } }
+    if (!arr.length) { r.status = 'err'; errs.push(`${el.nom} : aucun fichier lisible`); done++; draw(); continue; }
+    queue.push({ id: uid(), eleveId: el.id, eleveNom: el.nom, kind: 'fichiers', texte: '', files: arr, status: 'wait', devoirId: d.id, classeId: classe.id });
+    r.status = 'added'; added++; done++; draw();
+  }
+  renderQueue(); renderGroupTable();
+  $('cg-addall').disabled = false; $('cg-addall').style.display = 'none';
+  $('cg-status').innerHTML = `<div class="ok-msg">${added} copie(s) ajoutée(s) à la file.${errs.length ? ' ⚠️ ' + errs.length + ' problème(s) ci-dessous.' : ''}</div>` + (errs.length ? `<div class="err-msg">${errs.map(esc).join('<br>')}</div>` : '');
+}
+
+$('cg-dropzone').addEventListener('click', () => $('cg-fileinput').click());
+$('cg-pickfiles').addEventListener('click', e => { e.stopPropagation(); $('cg-fileinput').click(); });
+$('cg-pickdir').addEventListener('click', e => { e.stopPropagation(); $('cg-dirinput').click(); });
+$('cg-fileinput').addEventListener('change', e => { handleGroupInput([...e.target.files].map(f => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = ''; });
+$('cg-dirinput').addEventListener('change', e => { handleGroupInput([...e.target.files].map(f => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = ''; });
+$('cg-dropzone').addEventListener('dragover', e => { e.preventDefault(); $('cg-dropzone').classList.add('drag'); });
+$('cg-dropzone').addEventListener('dragleave', () => $('cg-dropzone').classList.remove('drag'));
+$('cg-dropzone').addEventListener('drop', async e => {
+  e.preventDefault(); $('cg-dropzone').classList.remove('drag');
+  const items = e.dataTransfer.items;
+  let ens = [];
+  if (items && items.length && items[0].webkitGetAsEntry) {
+    const entries = [...items].map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+    ens = (await Promise.all(entries.map(en => walkEntry(en, '')))).flat();
+  } else {
+    ens = [...e.dataTransfer.files].map(f => ({ file: f, path: f.name }));
+  }
+  handleGroupInput(ens);
+});
+$('cg-addall').addEventListener('click', groupAddAll);
+
 function renderQueue() {
   const box = $('q-list'); $('q-count').textContent = queue.length ? `(${queue.length})` : '';
   if (queue.length === 0) { box.innerHTML = '<div class="empty">Aucune copie en attente.</div>'; return; }
