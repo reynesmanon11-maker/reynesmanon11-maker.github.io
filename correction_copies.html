@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Correction·IA v10.3 — correctif notation : la note respecte le barème déclaré (ex. /10, plus de /20 parasite), points par critère ramenés au barème, note bornée au max ; prompt durci (copie blanche → note basse, les points doivent coller au commentaire). (v10.1-10.2 : dépôt groupé ; v10.0 : mode collège) -->
+<!-- Correction·IA v10.4 — notation sur le barème déclaré (ex. /10) : total de grille ≠ barème n'est plus une erreur bloquante mais un simple message, les notes sont ramenées automatiquement au barème. (v10.3 : note au barème + bornage + prompt durci ; v10.1-10.2 : dépôt groupé ; v10.0 : mode collège) -->
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
@@ -318,7 +318,7 @@
 </div>
 
 <div id="topbar">
-  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.3</span></div>
+  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.4</span></div>
   <div class="row"><button class="pillbtn" id="forgetKeyBtn">🔒 Oublier la clé</button></div>
 </div>
 
@@ -1187,7 +1187,7 @@ function updateGrilleNote(d) {
   const total = grilleNoteMax(d.grille), decl = (d.noteMaxDecl ?? '') === '' ? null : d.noteMaxDecl;
   let note = d.grille.remarque ? '💡 ' + esc(d.grille.remarque) : '';
   if (decl != null && Math.abs(total - decl) > 0.01) {
-    note += `<div class="err-msg" style="margin-top:8px">⚠️ Le total structuré est de <b>${fmtPts(total)}</b> alors que votre barème est sur <b>${fmtPts(decl)}</b>. Ajustez les points ci-dessous (ou relancez la structuration) pour retrouver votre total exact.</div>`;
+    note += `<div class="info-msg" style="margin-top:8px">ℹ️ Le total structuré est de <b>${fmtPts(total)}</b>, votre barème est sur <b>${fmtPts(decl)}</b> : les notes seront <b>automatiquement ramenées sur ${fmtPts(decl)}</b>. (Vous pouvez aussi ajuster les points ci-dessous pour tomber pile sur ${fmtPts(decl)}, mais ce n'est pas obligatoire.)</div>`;
   } else if (decl != null) {
     note += `<div class="ok-msg" style="margin-top:8px">✅ Total conforme à votre barème : ${fmtPts(total)} points.</div>`;
   }
@@ -1208,10 +1208,10 @@ $('d2-valider').onclick = () => {
   if (!crit.length) { msg.innerHTML = '<span class="err-msg" style="display:inline">Ajoutez au moins un critère.</span>'; return; }
   if (vides.length) { msg.innerHTML = `<span class="err-msg" style="display:inline">${vides.length} critère(s) sans intitulé — complétez-les.</span>`; return; }
   const total = grilleNoteMax(d.grille), decl = (d.noteMaxDecl ?? '') === '' ? null : d.noteMaxDecl;
-  if (decl != null && Math.abs(total - decl) > 0.01) { msg.innerHTML = `<span class="err-msg" style="display:inline">Total ${fmtPts(total)} ≠ barème ${fmtPts(decl)} — ajustez avant de valider.</span>`; return; }
+  const ramene = decl != null && Math.abs(total - decl) > 0.01;
   d.grilleValidee = true; saveDB();
   const avecRegle = crit.filter(c => (c.regle || '').trim()).length;
-  msg.innerHTML = `<span class="ok-msg" style="display:inline">✅ Grille validée : ${crit.length} critères sur ${fmtPts(total)} pts${avecRegle ? `, dont ${avecRegle} avec règle détaillée` : ''}. Direction « Correction ».</span>`;
+  msg.innerHTML = `<span class="ok-msg" style="display:inline">✅ Grille validée : ${crit.length} critères sur ${fmtPts(total)} pts${avecRegle ? `, dont ${avecRegle} avec règle détaillée` : ''}${ramene ? ` — notes ramenées sur ${fmtPts(decl)}` : ''}. Direction « Correction ».</span>`;
   updateGrilleState();
   setTimeout(() => { document.querySelector('[data-tab="correction"]').click(); }, 900);
 };
