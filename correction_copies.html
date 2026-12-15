@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Correction·IA v10.4 — notation sur le barème déclaré (ex. /10) : total de grille ≠ barème n'est plus une erreur bloquante mais un simple message, les notes sont ramenées automatiquement au barème. (v10.3 : note au barème + bornage + prompt durci ; v10.1-10.2 : dépôt groupé ; v10.0 : mode collège) -->
+<!-- Correction·IA v10.5 — correctif notation COLLÈGE : la note utilise toujours l'échelle I/F/S/E (max = E par compétence), même si la grille a été structurée depuis un sujet. Corrige le bug « tout en Insuffisant mais 20/20 » (les S/E étaient écrasés et la note bloquée à 100 %). (v10.3-10.4 : note au barème lycée ; v10.1-10.2 : dépôt groupé ; v10.0 : mode collège) -->
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
@@ -318,7 +318,7 @@
 </div>
 
 <div id="topbar">
-  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.4</span></div>
+  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.5</span></div>
   <div class="row"><button class="pillbtn" id="forgetKeyBtn">🔒 Oublier la clé</button></div>
 </div>
 
@@ -1610,12 +1610,19 @@ IMPORTANT : renseigne UNIQUEMENT les champs prévus par l'outil (texte simple, s
   });
   const byId = {}; (out.evaluations || []).forEach(ev => { byId[ev.critere_id] = ev; });
   const evaluations = criteres.map(c => {
-    const ev = byId[c.id], max = critMax(c); let pts = ev ? parseFloat(ev.points_obtenus) : 0;
+    const ev = byId[c.id];
+    // En COLLÈGE, l'échelle est TOUJOURS I/F/S/E (max = E), quelle que soit la façon dont la grille a
+    // été bâtie. Sinon un critère sans vrais niveaux (max = 1) écrase les S/E de l'IA en « Insuffisant »
+    // ET donne une note de 100 % (chaque critère vaut 1, l'élève a 1 → ratio 1). En lycée on garde le barème du critère.
+    const max = college ? ifsePoints().E : critMax(c);
+    let pts = ev ? parseFloat(ev.points_obtenus) : 0;
     if (isNaN(pts)) pts = 0; pts = Math.max(0, Math.min(max, pts));
-    return { critereId: c.id, partie: c.partie, intitule: c.intitule, competence: c.competence, niveaux: c.niveaux || [], points_obtenus: pts, points_max: max, commentaire: ev ? cleanText(ev.commentaire) : 'Non évalué par l\'IA — à vérifier.' };
+    return { critereId: c.id, partie: c.partie, intitule: c.intitule, competence: c.competence, niveaux: college ? ifseNiveaux() : (c.niveaux || []), points_obtenus: pts, points_max: max, commentaire: ev ? cleanText(ev.commentaire) : 'Non évalué par l\'IA — à vérifier.' };
   });
   const observations = (out.observations || []).map(o => ({ citation: cleanText(o.citation), categorie: cleanText(o.categorie), type: o.type === 'reussite' ? 'reussite' : 'erreur', commentaire: cleanText(o.commentaire) }));
-  let note_max = grilleNoteMax(d.grille);
+  // Collège : note sur l'échelle de maîtrise (E points par compétence), indépendante du total de grille.
+  // Lycée : total de la grille, ramené au barème déclaré si besoin.
+  let note_max = college ? ifsePoints().E * evaluations.length : grilleNoteMax(d.grille);
   // Barème déclaré par Manon (ex. /10) : on ramène la note ET les points par critère à CE total,
   // pour que toute l'appli (file, relecture, fiche imprimée, tableau de bord) soit cohérente sur son barème.
   const bareme = (d.noteMaxDecl ?? '') === '' ? null : d.noteMaxDecl;
