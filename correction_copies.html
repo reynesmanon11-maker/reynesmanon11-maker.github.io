@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Correction·IA v10.1 — dépôt groupé : un zip / plusieurs fichiers / un dossier, association élève↔fichier par le numéro d'anonymat (DNB26-XX-XXX), tableau de vérification et ajout en masse à la file. (v10.0 : mode collège I/F/S/E) -->
+<!-- Correction·IA v10.2 — dépôt groupé : un zip / plusieurs fichiers / un dossier, association élève↔fichier par reconnaissance des codes DU ROSTER (tout préfixe, séparateurs ignorés), tableau de vérification et ajout en masse à la file. (v10.0 : mode collège I/F/S/E) -->
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
@@ -318,7 +318,7 @@
 </div>
 
 <div id="topbar">
-  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.1</span></div>
+  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.2</span></div>
   <div class="row"><button class="pillbtn" id="forgetKeyBtn">🔒 Oublier la clé</button></div>
 </div>
 
@@ -1327,9 +1327,19 @@ $('c-addqueue').onclick = () => {
 };
 
 // ════════ DÉPÔT GROUPÉ (zip / plusieurs fichiers / dossier) ════════
-// Code d'anonymat tolérant : DNB26-XX-XXX (maj/min, tiret/underscore/espace)
-const CODE_RE = /DNB\s*26[-_ ]?(\d{2})[-_ ]?(\d{3})/i;
-function codeFromPath(p) { const m = CODE_RE.exec(String(p || '')); return m ? `DNB26-${m[1]}-${m[2]}` : null; }
+// Reconnaissance du code d'anonymat, quel que soit le préfixe (DNB26, BB25, code
+// numérique…) : on compare le chemin AUX CODES DU ROSTER, séparateurs et casse ignorés.
+function normCode(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+// Détecteur générique (tout préfixe) : sert seulement à signaler « un code est présent
+// mais ne correspond à aucun élève de la liste » (préfixe lettres + chiffres).
+const GENERIC_CODE_RE = /[A-Za-z]{1,6}[-_ ]?\d{2}[-_ ]?\d{1,3}(?:[-_ ]?\d{1,3})?/;
+// Élève du roster dont le code apparaît dans le chemin (le code le plus long l'emporte).
+function matchEleveByPath(path, roster) {
+  const np = normCode(path);
+  let best = null, bestLen = 0;
+  for (const el of (roster || [])) { const nc = normCode(el.nom); if (nc.length >= 4 && np.includes(nc) && nc.length > bestLen) { best = el; bestLen = nc.length; } }
+  return best;
+}
 function mimeFromName(n) { const e = (String(n).split('.').pop() || '').toLowerCase(); return ({ pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' })[e] || ''; }
 function isSystemPath(p) { const b = String(p).split('/').pop(); return /(^|\/)__MACOSX(\/|$)/.test(p) || b === '.DS_Store' || b === 'Thumbs.db' || b.startsWith('._'); }
 function isCopyFile(name) { return /\.(pdf|docx|png|jpe?g|webp|gif)$/i.test(name); }
@@ -1384,18 +1394,23 @@ async function handleGroupInput(entries) {
     all = all.filter(en => !isSystemPath(en.path) && isCopyFile(en.file.name));
     if (!all.length) { $('cg-status').innerHTML = '<div class="err-msg">Aucun fichier de copie trouvé (PDF, image ou Word).</div>'; return; }
     const classe = classeById($('c-classe').value);
-    const byCode = new Map(), noCode = [];
-    for (const en of all) { const code = codeFromPath(en.path); if (code) { if (!byCode.has(code)) byCode.set(code, []); byCode.get(code).push(en); } else noCode.push(en); }
-    const rows = [];
-    for (const [code, ens] of byCode) {
-      ens.sort((a, b) => a.file.name.localeCompare(b.file.name, 'fr'));
-      const el = classe ? (classe.eleves || []).find(e => codeFromPath(e.nom) === code) : null;
-      let status = 'ready', action = 'add';
-      if (!el) status = 'unknown';
-      else if (queue.some(q => q.eleveId === el.id && q.status !== 'err')) { status = 'dup'; action = 'replace'; }
-      rows.push({ id: uid(), code, files: ens, eleveId: el ? el.id : '', status, action });
+    const roster = classe ? (classe.eleves || []) : [];
+    const groups = new Map(); // el.id -> { el, files:[] } ; un fichier par élève reconnu
+    const noMatch = [];       // { en, code } ; aucun élève reconnu dans le chemin
+    for (const en of all) {
+      const el = matchEleveByPath(en.path, roster);
+      if (el) { if (!groups.has(el.id)) groups.set(el.id, { el, files: [] }); groups.get(el.id).files.push(en); }
+      else { const m = GENERIC_CODE_RE.exec(en.path.split('/').pop()) || GENERIC_CODE_RE.exec(en.path); noMatch.push({ en, code: m ? m[0] : null }); }
     }
-    for (const en of noCode) rows.push({ id: uid(), code: null, files: [en], eleveId: '', status: 'nocode', action: 'ignore' });
+    const rows = [];
+    for (const g of groups.values()) {
+      g.files.sort((a, b) => a.file.name.localeCompare(b.file.name, 'fr'));
+      let status = 'ready', action = 'add';
+      if (queue.some(q => q.eleveId === g.el.id && q.status !== 'err')) { status = 'dup'; action = 'replace'; }
+      rows.push({ id: uid(), code: g.el.nom, files: g.files, eleveId: g.el.id, status, action });
+    }
+    // code détecté mais hors roster → « unknown » ; rien de reconnaissable → « nocode ». Les deux offrent le menu.
+    for (const nm of noMatch) rows.push({ id: uid(), code: nm.code, files: [nm.en], eleveId: '', status: nm.code ? 'unknown' : 'nocode', action: 'ignore' });
     groupRows = rows;
     $('cg-status').innerHTML = `<div class="ok-msg">${all.length} fichier(s) lus · ${rows.length} copie(s) détectée(s).</div>`;
     renderGroupTable();
@@ -1404,19 +1419,18 @@ async function handleGroupInput(entries) {
   }
 }
 
-function groupWillAdd(r) { return r.status === 'ready' || (r.status === 'dup' && r.action === 'replace') || (r.status === 'nocode' && !!r.eleveId); }
+function groupWillAdd(r) { return r.status === 'ready' || (r.status === 'dup' && r.action === 'replace') || ((r.status === 'nocode' || r.status === 'unknown') && !!r.eleveId); }
 
 function renderGroupTable() {
   const classe = classeById($('c-classe').value), roster = classe ? (classe.eleves || []) : [];
-  const badge = { ready: '<span style="color:var(--green);font-weight:600">✅ prêt</span>', dup: '<span style="color:var(--amber);font-weight:600">⚠️ déjà dans la file</span>', unknown: '<span style="color:var(--red);font-weight:600">⚠️ code absent du roster</span>', nocode: '<span style="color:var(--amber);font-weight:600">⚠️ code introuvable</span>', err: '<span style="color:var(--red);font-weight:600">✕ erreur</span>', added: '<span style="color:var(--green);font-weight:600">✔ ajouté</span>' };
+  const badge = { ready: '<span style="color:var(--green);font-weight:600">✅ prêt</span>', dup: '<span style="color:var(--amber);font-weight:600">⚠️ déjà dans la file</span>', unknown: '<span style="color:var(--red);font-weight:600">⚠️ code absent de la liste</span>', nocode: '<span style="color:var(--amber);font-weight:600">⚠️ code introuvable</span>', err: '<span style="color:var(--red);font-weight:600">✕ erreur</span>', added: '<span style="color:var(--green);font-weight:600">✔ ajouté</span>' };
   const rosterOpts = sel => '<option value="">— ignorer —</option>' + roster.map(e => `<option value="${e.id}"${e.id === sel ? ' selected' : ''}>${esc(e.nom)}</option>`).join('');
   let html = '<table class="rtable"><thead><tr><th>Fichier(s)</th><th>Code</th><th>Élève</th><th>Nb</th><th>Statut</th></tr></thead><tbody>';
   for (const r of groupRows) {
     const fnames = r.files.map(f => esc(f.file.name)).join('<br>');
     const elById = roster.find(e => e.id === r.eleveId);
     let elCell;
-    if (r.status === 'nocode') elCell = `<select data-grel="${r.id}" style="font-size:.74rem;padding:4px;max-width:220px">${rosterOpts(r.eleveId)}</select>`;
-    else if (r.status === 'unknown') elCell = '<i style="color:var(--muted2)">aucun</i>';
+    if (r.status === 'nocode' || r.status === 'unknown') elCell = `<select data-grel="${r.id}" style="font-size:.74rem;padding:4px;max-width:220px">${rosterOpts(r.eleveId)}</select>`;
     else elCell = esc(elById ? elById.nom : '');
     let statusCell = badge[r.status] || '';
     if (r.status === 'dup') statusCell += ` <select data-gract="${r.id}" style="font-size:.72rem;padding:3px;margin-left:4px"><option value="replace"${r.action === 'replace' ? ' selected' : ''}>remplacer</option><option value="ignore"${r.action === 'ignore' ? ' selected' : ''}>ignorer</option></select>`;
