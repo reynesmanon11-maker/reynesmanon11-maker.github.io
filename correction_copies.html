@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Correction·IA v10.2 — dépôt groupé : un zip / plusieurs fichiers / un dossier, association élève↔fichier par reconnaissance des codes DU ROSTER (tout préfixe, séparateurs ignorés), tableau de vérification et ajout en masse à la file. (v10.0 : mode collège I/F/S/E) -->
+<!-- Correction·IA v10.3 — correctif notation : la note respecte le barème déclaré (ex. /10, plus de /20 parasite), points par critère ramenés au barème, note bornée au max ; prompt durci (copie blanche → note basse, les points doivent coller au commentaire). (v10.1-10.2 : dépôt groupé ; v10.0 : mode collège) -->
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
@@ -318,7 +318,7 @@
 </div>
 
 <div id="topbar">
-  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.2</span></div>
+  <div class="logo"><span class="mark">🐧</span>Correction·<span>IA</span><span style="font-size:0.62rem;font-weight:600;color:var(--muted2);background:var(--purple-soft);border-radius:6px;padding:2px 7px;margin-left:8px;align-self:center">v10.3</span></div>
   <div class="row"><button class="pillbtn" id="forgetKeyBtn">🔒 Oublier la clé</button></div>
 </div>
 
@@ -1571,6 +1571,10 @@ async function corrigerCopie(q) {
   const out = await callClaude({
     system: college ? collegeSystemPrompt(niveau) : `Tu es un correcteur EXIGEANT de niveau examen (comme un correcteur officiel du bac, ou un service de correction du type Ed.ai). Tu corriges une copie en remplissant la grille critère par critère. Un critère non traité = 0 avec explication. Signale toute illisibilité/page manquante dans le commentaire concerné.
 
+RÈGLES ABSOLUES — à vérifier AVANT tout le reste :
+• COPIE BLANCHE, quasi vide, illisible ou entièrement hors sujet → la quasi-totalité des critères sont à 0 (ou tout proches). Une copie sans réponse ne peut PAS avoir une bonne note : ne JAMAIS « donner le bénéfice du doute » à une copie vide ni inventer un contenu absent. Si tu ne vois presque rien à évaluer, la note doit être très basse.
+• COHÉRENCE POINTS ↔ COMMENTAIRE (erreur la plus fréquente) : les points d'un critère DOIVENT refléter ton commentaire. Si tu écris qu'un élément est absent, insuffisant, incomplet, confus ou erroné, le score de ce critère NE PEUT PAS être le maximum — tu DOIS retrancher en proportion. Un commentaire critique assorti du maximum de points est une FAUTE : relis-toi et baisse le score.
+
 MÉTHODE DE NOTATION — DÉDUCTIVE, PAS ADDITIVE (c'est essentiel).
 Ne pars JAMAIS de 0 en ajoutant des points « parce que l'élément est là ». Pour CHAQUE critère :
 1. PRIORITÉ ABSOLUE — s'il porte une « RÈGLE DE NOTATION » ou des « Niveaux » explicites : applique-les À LA LETTRE (points partiels, décotes, seuils), sans les réinterpréter ni recalibrer. Explique le décompte dans le commentaire.
@@ -1610,9 +1614,17 @@ IMPORTANT : renseigne UNIQUEMENT les champs prévus par l'outil (texte simple, s
     if (isNaN(pts)) pts = 0; pts = Math.max(0, Math.min(max, pts));
     return { critereId: c.id, partie: c.partie, intitule: c.intitule, competence: c.competence, niveaux: c.niveaux || [], points_obtenus: pts, points_max: max, commentaire: ev ? cleanText(ev.commentaire) : 'Non évalué par l\'IA — à vérifier.' };
   });
-  const note = evaluations.reduce((s, e) => s + e.points_obtenus, 0);
   const observations = (out.observations || []).map(o => ({ citation: cleanText(o.citation), categorie: cleanText(o.categorie), type: o.type === 'reussite' ? 'reussite' : 'erreur', commentaire: cleanText(o.commentaire) }));
-  const note_max = grilleNoteMax(d.grille);
+  let note_max = grilleNoteMax(d.grille);
+  // Barème déclaré par Manon (ex. /10) : on ramène la note ET les points par critère à CE total,
+  // pour que toute l'appli (file, relecture, fiche imprimée, tableau de bord) soit cohérente sur son barème.
+  const bareme = (d.noteMaxDecl ?? '') === '' ? null : d.noteMaxDecl;
+  if (!college && bareme != null && note_max > 0.01 && Math.abs(note_max - bareme) > 0.01) {
+    const f = bareme / note_max;
+    evaluations.forEach(e => { e.points_obtenus = Math.round(e.points_obtenus * f * 100) / 100; e.points_max = Math.round(e.points_max * f * 100) / 100; });
+    note_max = bareme;
+  }
+  const note = evaluations.reduce((s, e) => s + e.points_obtenus, 0);
   const result = { note: Math.round(note * 100) / 100, note_max, appreciation: cleanText(out.appreciation_globale), forts: (out.points_forts || []).map(cleanText).filter(Boolean), faibles: (out.points_a_travailler || []).map(cleanText).filter(Boolean), observations, evaluations };
   if (college) { result.college = true; result.niveau = niveau; result.cycle = cycleOf(niveau); result.evalMode = cmode; result.note20 = note_max ? Math.round(note / note_max * 20 * 100) / 100 : null; }
   return result;
@@ -1625,7 +1637,7 @@ Pour CHAQUE compétence de la grille, positionne l'élève sur l'échelle de ma�
 • 2 = Fragile : début de mobilisation, incomplet ou avec des erreurs importantes.
 • 3 = Satisfaisant : compétence mobilisée correctement, attendu globalement atteint (quelques imprécisions tolérées).
 • 4 = Excellent : compétence pleinement et rigoureusement maîtrisée.
-Base-toi UNIQUEMENT sur ce que l'élève a réellement produit. Au collège on valorise la démarche, l'effort et la progression : reste JUSTE mais pas sévère comme au bac. Une compétence non traitée = Insuffisant.
+Base-toi UNIQUEMENT sur ce que l'élève a réellement produit. Au collège on valorise la démarche, l'effort et la progression : reste JUSTE mais pas sévère comme au bac. Une compétence non traitée = Insuffisant. COPIE BLANCHE, vide ou illisible → toutes les compétences à Insuffisant : ne jamais inventer un contenu absent. Et le niveau choisi doit COLLER au commentaire : si tu signales un manque ou une erreur sur une compétence, elle ne peut pas être « Excellent ».
 
 Dans le commentaire de chaque compétence : une phrase COURTE, concrète et ENCOURAGEANTE, qui dit ce qui est réussi et ce qui aiderait à progresser, en citant un élément de la copie quand c'est possible.
 Dans "observations" : quelques points précis (réussites ET pistes de progrès) en citant la copie.
